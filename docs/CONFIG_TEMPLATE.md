@@ -50,11 +50,13 @@ At startup the app parses `process.env` through a Zod schema (`envSchema` in
 
 | Variable | Default | Constraint | Notes |
 | --- | --- | --- | --- |
-| `DB_POOL_MAX` | `20` | 1–200 | Max connections in the API pool. |
+| `DB_POOL_MAX` | `20` | 1–200 | Max connections in the primary API pool. |
+| `DB_WORKER_POOL_MAX` | `5` | 1–50 | Separate pool for background jobs. |
+| `DB_REPLICA_POOL_MAX` | `DB_POOL_MAX` | 1–200 | Max connections in the read-replica pool. Defaults to `DB_POOL_MAX` when unset so a single change resizes all pools. Set explicitly when the replica node has a different capacity. |
+| `DB_MAX_REPLICA_LAG_MS` | `1000` | ≥ 0 | Max acceptable replication lag (ms) before `withReplica()` automatically falls back to the primary pool. |
 | `DB_POOL_IDLE_TIMEOUT_MS` | `30000` | ≥ 0 | Idle client lifetime before close. |
 | `DB_POOL_CONNECTION_TIMEOUT_MS` | `5000` | 1000–30000 | Wait for a free connection before erroring. |
 | `DB_STATEMENT_TIMEOUT_MS` | `30000` | ≥ 0 | Per-statement timeout; kills runaway queries. |
-| `DB_WORKER_POOL_MAX` | `5` | 1–50 | Separate pool for background jobs. |
 | `DB_LOCK_TIMEOUT_READONLY_MS` | `1000` | 100–30000 | Lock timeout for read-only queries. See [lock-timeout-configuration.md](lock-timeout-configuration.md). |
 | `DB_LOCK_TIMEOUT_DEFAULT_MS` | `2000` | 100–30000 | Standard read-modify-write operations. |
 | `DB_LOCK_TIMEOUT_CRITICAL_MS` | `10000` | 100–60000 | Critical flows that may wait longer. |

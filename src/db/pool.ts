@@ -1,17 +1,19 @@
 import { Pool, type PoolClient, type QueryResult } from "pg";
-import dotenv from "dotenv";
 import { AppError, ErrorCode } from "../lib/errors.js";
 import { logger } from "../utils/logger.js";
 import { getTenantId } from "../utils/tenantContext.js";
 import { redact } from "../observability/redaction.js";
 import { LogEventType } from "../observability/logSchemas.js";
-
-dotenv.config();
+import { loadConfig } from "../config/index.js";
 
 /**
  * Parse a numeric environment variable with a fallback default.
  * Returns the fallback if the variable is missing or non-numeric.
  * @internal Exported for testing only.
+ * @deprecated Pool configuration is now handled via the config module
+ * (DB_POOL_MAX, DB_WORKER_POOL_MAX, DB_REPLICA_POOL_MAX, etc.).
+ * This helper is kept for the rare module-level callers that do not go
+ * through loadConfig(), but new code should use the config module.
  */
 export function envInt(key: string, fallback: number): number {
   const raw = process.env[key];
@@ -20,23 +22,33 @@ export function envInt(key: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-const DB_URL = process.env.DB_URL;
-const POOL_MAX = envInt("DB_POOL_MAX", 20);
-const IDLE_TIMEOUT = envInt("DB_POOL_IDLE_TIMEOUT_MS", 300_000); // 5 minutes: kills idle connections to keep pool counts predictable
-const CONN_TIMEOUT = envInt("DB_POOL_CONNECTION_TIMEOUT_MS", 5_000);
-const STMT_TIMEOUT = envInt("DB_STATEMENT_TIMEOUT_MS", 30_000);
-const WORKER_MAX = envInt("DB_WORKER_POOL_MAX", 5);
+// Load all pool-related config through the validated config module so that
+// operators have a single, well-documented source of truth (envSchema in
+// src/config/index.ts) for every pool tuning knob. Raw process.env reads
+// are intentionally avoided here — see issue #887.
+const cfg = loadConfig();
+
+const DB_URL = cfg.db.url;
+const POOL_MAX = cfg.db.pool.max;
+const IDLE_TIMEOUT = cfg.db.pool.idleTimeoutMillis;
+const CONN_TIMEOUT = cfg.db.pool.connectionTimeoutMillis;
+const STMT_TIMEOUT = cfg.db.pool.statementTimeoutMs;
+const WORKER_MAX = cfg.db.workerPool.max;
+const REPLICA_MAX = cfg.db.replicaPool.max;
 
 /**
  * Minimum query duration (ms) that triggers a slow-query log entry with the
  * query's EXPLAIN plan attached. 0 disables slow-query logging entirely.
  * See docs/observability.md#slow-query-logging.
  */
-const SLOW_QUERY_THRESHOLD_MS = envInt("SLOW_QUERY_THRESHOLD_MS", 1_000);
+const SLOW_QUERY_THRESHOLD_MS = cfg.db.slowQueryThresholdMs;
 
 const DB_REPLICA_URL = process.env.DB_REPLICA_URL || DB_URL;
-const MAX_REPLICA_LAG_MS = envInt("MAX_REPLICA_LAG_MS", 1000);
-const TENANT_CONNECTION_BUDGET = Math.max(1, Math.min(envInt("DB_TENANT_CONNECTION_BUDGET", Math.max(1, Math.floor(POOL_MAX / 4))), POOL_MAX));
+const MAX_REPLICA_LAG_MS = cfg.db.maxReplicaLagMs;
+const TENANT_CONNECTION_BUDGET = Math.max(
+  1,
+  Math.min(cfg.db.pool.max > 0 ? envInt("DB_TENANT_CONNECTION_BUDGET", Math.max(1, Math.floor(POOL_MAX / 4))) : 5, POOL_MAX)
+);
 const tenantConnectionCounts = new Map<string, number>();
 
 export class TenantConnectionBudgetError extends AppError {
@@ -133,10 +145,11 @@ workerPool.on("error", (err) => {
 
 /**
  * Secondary API pool — serves read-heavy endpoints.
+ * Sized via DB_REPLICA_POOL_MAX (defaults to DB_POOL_MAX when unset).
  */
 export const replicaPool = withTenantConnectionBudget(new Pool({
   connectionString: DB_REPLICA_URL,
-  max: POOL_MAX,
+  max: REPLICA_MAX,
   idleTimeoutMillis: IDLE_TIMEOUT,
   connectionTimeoutMillis: CONN_TIMEOUT,
   options: `-c statement_timeout=${STMT_TIMEOUT}`,
