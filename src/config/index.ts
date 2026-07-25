@@ -75,6 +75,26 @@ export const envSchema = z.object({
     .default('5')
     .transform(Number)
     .pipe(z.number().int().min(1).max(50)),
+  /**
+   * Maximum connections in the read-replica pool.
+   * Defaults to DB_POOL_MAX so operators only need to change one variable
+   * to resize all pools. Set explicitly when the replica can absorb a
+   * different concurrency than the primary (e.g. a larger read-only node).
+   */
+  DB_REPLICA_POOL_MAX: z
+    .string()
+    .optional()
+    .transform((val) => (val !== undefined && val !== '' ? Number(val) : undefined))
+    .pipe(z.union([z.undefined(), z.number().int().min(1).max(200)])),
+  /**
+   * Maximum acceptable replication lag in milliseconds before withReplica()
+   * falls back to the primary pool. Default: 1000 ms.
+   */
+  DB_MAX_REPLICA_LAG_MS: z
+    .string()
+    .default('1000')
+    .transform(Number)
+    .pipe(z.number().int().min(0)),
   DB_LOCK_TIMEOUT_READONLY_MS: z
     .string()
     .default('1000')
@@ -440,6 +460,15 @@ export const envSchema = z.object({
     .default('3600000')
     .transform(Number)
     .pipe(z.number().int().min(60000)), // minimum 1 minute
+}).superRefine((data, ctx) => {
+  // Wildcard CORS is dangerous in production; require an explicit origin.
+  if (data.NODE_ENV === 'production' && data.CORS_ORIGIN === '*') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['CORS_ORIGIN'],
+      message: 'CORS_ORIGIN must not be "*" in production. Set an explicit origin or allowlist.',
+    })
+  }
 })
 
 export type Env = z.infer<typeof envSchema>
@@ -470,6 +499,15 @@ export interface Config {
     workerPool: {
       max: number
     }
+    replicaPool: {
+      /**
+       * Maximum connections in the read-replica pool.
+       * Defaults to db.pool.max when DB_REPLICA_POOL_MAX is not set.
+       */
+      max: number
+    }
+    /** Maximum acceptable replica lag (ms) before falling back to primary. */
+    maxReplicaLagMs: number
     /** Minimum query duration (ms) that triggers a slow-query log entry. 0 disables. */
     slowQueryThresholdMs: number
   }
@@ -683,6 +721,11 @@ function mapEnvToConfig(env: Env): Config {
       workerPool: {
         max: env.DB_WORKER_POOL_MAX,
       },
+      replicaPool: {
+        // Fall back to the primary pool size when not explicitly configured.
+        max: env.DB_REPLICA_POOL_MAX ?? env.DB_POOL_MAX,
+      },
+      maxReplicaLagMs: env.DB_MAX_REPLICA_LAG_MS,
       slowQueryThresholdMs: env.SLOW_QUERY_THRESHOLD_MS,
     },
     redis: {

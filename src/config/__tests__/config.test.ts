@@ -123,6 +123,49 @@ describe('validateConfig – valid environments', () => {
     expect(config.db.pool.idleTimeoutMillis).toBe(60_000)
   })
 
+  // ─── DB pool size (issue #887) ────────────────────────────────────────────
+
+  it('defaults DB_POOL_MAX to 20 when unset', () => {
+    const config = validateConfig(validEnv())
+    expect(config.db.pool.max).toBe(20)
+  })
+
+  it('accepts a custom DB_POOL_MAX value', () => {
+    const config = validateConfig(validEnv({ DB_POOL_MAX: '50' }))
+    expect(config.db.pool.max).toBe(50)
+  })
+
+  it('defaults DB_WORKER_POOL_MAX to 5 when unset', () => {
+    const config = validateConfig(validEnv())
+    expect(config.db.workerPool.max).toBe(5)
+  })
+
+  it('accepts a custom DB_WORKER_POOL_MAX value', () => {
+    const config = validateConfig(validEnv({ DB_WORKER_POOL_MAX: '10' }))
+    expect(config.db.workerPool.max).toBe(10)
+  })
+
+  it('replica pool defaults to DB_POOL_MAX when DB_REPLICA_POOL_MAX is unset', () => {
+    const config = validateConfig(validEnv({ DB_POOL_MAX: '15' }))
+    expect(config.db.replicaPool.max).toBe(15)
+  })
+
+  it('accepts a custom DB_REPLICA_POOL_MAX independently of DB_POOL_MAX', () => {
+    const config = validateConfig(validEnv({ DB_POOL_MAX: '20', DB_REPLICA_POOL_MAX: '30' }))
+    expect(config.db.pool.max).toBe(20)
+    expect(config.db.replicaPool.max).toBe(30)
+  })
+
+  it('defaults DB_MAX_REPLICA_LAG_MS to 1000 when unset', () => {
+    const config = validateConfig(validEnv())
+    expect(config.db.maxReplicaLagMs).toBe(1000)
+  })
+
+  it('accepts a custom DB_MAX_REPLICA_LAG_MS value', () => {
+    const config = validateConfig(validEnv({ DB_MAX_REPLICA_LAG_MS: '500' }))
+    expect(config.db.maxReplicaLagMs).toBe(500)
+  })
+
   it('supports provider-specific outbound retry overrides', () => {
     const config = validateConfig(
       validEnv({
@@ -266,6 +309,32 @@ describe('validateConfig – invalid values', () => {
     expect(() =>
       validateConfig(validEnv({ NODE_ENV: 'production', CORS_ORIGIN: '*' })),
     ).toThrow(ConfigValidationError)
+  })
+
+  // ─── DB pool size validation (issue #887) ─────────────────────────────────
+
+  it('rejects DB_POOL_MAX of 0 (below minimum of 1)', () => {
+    expect(() => validateConfig(validEnv({ DB_POOL_MAX: '0' }))).toThrow(ConfigValidationError)
+  })
+
+  it('rejects DB_POOL_MAX above 200', () => {
+    expect(() => validateConfig(validEnv({ DB_POOL_MAX: '201' }))).toThrow(ConfigValidationError)
+  })
+
+  it('rejects non-numeric DB_POOL_MAX', () => {
+    expect(() => validateConfig(validEnv({ DB_POOL_MAX: 'large' }))).toThrow(ConfigValidationError)
+  })
+
+  it('rejects DB_WORKER_POOL_MAX above 50', () => {
+    expect(() => validateConfig(validEnv({ DB_WORKER_POOL_MAX: '51' }))).toThrow(ConfigValidationError)
+  })
+
+  it('rejects DB_REPLICA_POOL_MAX of 0', () => {
+    expect(() => validateConfig(validEnv({ DB_REPLICA_POOL_MAX: '0' }))).toThrow(ConfigValidationError)
+  })
+
+  it('rejects DB_REPLICA_POOL_MAX above 200', () => {
+    expect(() => validateConfig(validEnv({ DB_REPLICA_POOL_MAX: '201' }))).toThrow(ConfigValidationError)
   })
 })
 
